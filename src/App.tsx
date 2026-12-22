@@ -20,6 +20,7 @@ import {
   WizardDraft,
 } from './domain/types';
 import { AppTab, BottomNav } from './components/BottomNav';
+import { BaskitLogo } from './components/BaskitLogo';
 import { GroceriesView } from './components/GroceriesView';
 import { HomeView } from './components/HomeView';
 import { NutritionSheet } from './components/NutritionSheet';
@@ -236,7 +237,7 @@ export default function App() {
       {/* Crisp Top Bar — single row, 3 zones */}
       <header className="sticky top-0 z-30 bg-[#F8FAFC]/90 dark:bg-[#0B1120]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand Wordmark */}
+          {/* Zone 1: Brand Icon + Wordmark */}
           <button
             type="button"
             onClick={() => {
@@ -244,9 +245,10 @@ export default function App() {
               setSelectedPlanId(null);
               setActiveTab('home');
             }}
-            className="text-lg font-bold tracking-[-0.03em] text-[#2563EB] dark:text-blue-400 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 text-lg font-bold tracking-[-0.03em] text-[#0F172A] dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Baskit
+            <BaskitLogo size="sm" />
+            <span>Baskit</span>
           </button>
 
           {/* Zone 2: Desktop 3-tab navigation */}

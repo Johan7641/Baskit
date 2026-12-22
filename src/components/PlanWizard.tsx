@@ -28,6 +28,7 @@ import {
   StoreId,
   WizardDraft,
 } from '../domain/types';
+import { BaskitLoader } from './BaskitLoader';
 import { StoreBadge } from './StoreBadge';
 
 interface PlanWizardProps {
@@ -59,10 +60,10 @@ export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
   useEffect(() => {
     if (step !== 10) return;
     setBuildPhase(0);
-    const t1 = window.setTimeout(() => setBuildPhase(1), 550);
-    const t2 = window.setTimeout(() => setBuildPhase(2), 1150);
-    const t3 = window.setTimeout(() => setBuildPhase(3), 1700);
-    const t4 = window.setTimeout(() => onComplete(draft), 2150);
+    const t1 = window.setTimeout(() => setBuildPhase(1), 720);
+    const t2 = window.setTimeout(() => setBuildPhase(2), 1650);
+    const t3 = window.setTimeout(() => setBuildPhase(3), 2600);
+    const t4 = window.setTimeout(() => onComplete(draft), 3650);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
@@ -143,11 +144,11 @@ export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
     ];
     return (
       <div className="min-h-[75dvh] flex flex-col items-center justify-center px-4 py-12 max-w-md mx-auto text-center">
-        <div className="w-16 h-16 rounded-2xl bg-[#EFF6FF] dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800/60 flex items-center justify-center mb-6">
-          <div className="w-7 h-7 rounded-full border-[3px] border-blue-200 border-t-[#2563EB] animate-spin-smooth" />
+        <div className="mb-4">
+          <BaskitLoader phase={buildPhase} />
         </div>
         <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-slate-900 dark:text-slate-100">
-          Building your weekly meal plan...
+          {buildPhase >= 3 ? 'Your meal plan is ready' : 'Building your weekly meal plan...'}
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
           Planning meals around your preferences and weekly budget.
