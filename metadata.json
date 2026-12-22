@@ -1,0 +1,6 @@
+{
+  "name": "Baskit",
+  "description": "Minimalist weekly Indian meal prep, nutrition overview, and smart grocery price-comparison planner.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
