@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Copy, Trash2, X } from 'lucide-react';
 import { DIET_LABELS, MEAL_SLOT_LABELS, MealPlan } from '../domain/types';
 
@@ -18,6 +19,7 @@ export function SavedPlansModal({
   onDeletePlan,
   onOpenPlan,
 }: SavedPlansModalProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -94,14 +96,36 @@ export function SavedPlansModal({
                   >
                     <Copy className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${plan.name}`}
-                    onClick={() => onDeletePlan(plan.id)}
-                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteId === plan.id ? (
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:underline px-1.5 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          onDeletePlan(plan.id);
+                        }}
+                        className="text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl px-3 py-2 transition-colors cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${plan.name}`}
+                      onClick={() => setConfirmDeleteId(plan.id)}
+                      className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))

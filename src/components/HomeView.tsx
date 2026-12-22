@@ -12,6 +12,7 @@ import {
   MealPlan,
   NutritionSummary,
   PlannedMeal,
+  PrepReminder,
   StoreComparisonSummary,
 } from '../domain/types';
 import { DishVisual } from './DishVisual';
@@ -22,11 +23,15 @@ interface HomeViewProps {
   totalBudget: number;
   totalItemsCount: number;
   boughtItemsCount: number;
+  pantryExcludedCount: number;
+  pantrySavedINR?: number;
+  nextPrepReminder: PrepReminder | null;
   nutrition: NutritionSummary;
   today: DayOfWeek;
   onSelectDay: (day: DayOfWeek) => void;
   onGoToGroceries: () => void;
   onOpenNutritionSheet: () => void;
+  onOpenPrepSchedule: () => void;
   onOpenRecipe: (meal: PlannedMeal, plan: MealPlan) => void;
   onStartNewPlan: () => void;
   onGoToPlanHub: () => void;
@@ -38,11 +43,15 @@ export function HomeView({
   totalBudget,
   totalItemsCount,
   boughtItemsCount,
+  pantryExcludedCount,
+  pantrySavedINR = 0,
+  nextPrepReminder,
   nutrition,
   today,
   onSelectDay,
   onGoToGroceries,
   onOpenNutritionSheet,
+  onOpenPrepSchedule,
   onOpenRecipe,
   onStartNewPlan,
   onGoToPlanHub,
@@ -70,32 +79,131 @@ export function HomeView({
 
   if (activePlans.length === 0) {
     return (
-      <section className="max-w-xl mx-auto py-14 px-4 text-center">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[20px] p-8">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            No active meal plans
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-sm mx-auto">
-            Turn on a saved plan in the Plan tab or create a new weekly schedule to see your budget, macros, and consolidated grocery list.
-          </p>
-          <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={onStartNewPlan}
-              className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
-            >
-              + New Plan
-            </button>
-            <button
-              type="button"
-              onClick={onGoToPlanHub}
-              className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-[#2563EB] text-[#2563EB] dark:text-blue-400 text-sm font-semibold hover:bg-[#EFF6FF] dark:hover:bg-blue-950/50 transition-colors cursor-pointer"
-            >
-              View Saved Plans
-            </button>
+      <div className="space-y-5">
+        {/* Top Greeting & Empty Summary */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.02em] text-slate-900 dark:text-slate-100">
+              Good evening
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+              No active plans yet
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onStartNewPlan}
+            className="self-start sm:self-auto text-sm font-medium text-[#2563EB] dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+          >
+            Create a meal plan →
+          </button>
+        </div>
+
+        {/* Desktop 4-column zeroed executive stats row */}
+        <div className="hidden lg:grid lg:grid-cols-4 gap-4">
+          <div className="rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active plans</p>
+            <p className="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+              0
+            </p>
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">No meals scheduled</p>
+          </div>
+          <div className="rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Store split savings</p>
+            <p className="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+              ₹0
+            </p>
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">Unlocks with a plan</p>
+          </div>
+          <div className="rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Pantry excluded</p>
+            <p className="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+              0
+            </p>
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">Items already at home</p>
+          </div>
+          <div className="rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Next prep task</p>
+            <p className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate mt-1.5">
+              None scheduled
+            </p>
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">Reminders auto-populate</p>
           </div>
         </div>
-      </section>
+
+        {/* 2-column responsive empty workspace */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+          <div className="lg:col-span-5 space-y-4">
+            {/* Hero Blue Empty Card */}
+            <div className="rounded-[20px] bg-[#2563EB] text-white p-6">
+              <p className="text-xs font-medium text-blue-100">Welcome to Baskit</p>
+              <h2 className="text-[24px] sm:text-[26px] leading-tight font-bold tracking-[-0.02em] mt-2">
+                Your kitchen is a blank canvas
+              </h2>
+              <p className="text-sm text-blue-100 mt-2.5 leading-relaxed">
+                Plan your first weekly meal set to get scaled recipes, calorie overviews, and smart store price splits.
+              </p>
+              <button
+                type="button"
+                onClick={onStartNewPlan}
+                className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-white text-[#2563EB] hover:bg-blue-50 active:scale-[0.99] px-5 py-3 text-sm font-semibold transition-all cursor-pointer"
+              >
+                Plan your first meal →
+              </button>
+            </div>
+
+            {/* Empty Nutrition Overview */}
+            <div className="rounded-[20px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Nutrition overview
+                </h2>
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  Goal {nutrition.dailyGoalCalories.toLocaleString('en-IN')} kcal
+                </span>
+              </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-3xl font-bold tracking-[-0.02em] text-slate-400 dark:text-slate-500">
+                  —
+                </span>
+                <span className="text-sm text-slate-500 dark:text-slate-400">
+                  kcal avg / day
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+                Complete a plan to unlock your weekly nutrition summary.
+              </p>
+              <div className="mt-3.5 h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800" />
+            </div>
+          </div>
+
+          {/* Empty Meals Section (Dashed Card) */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                This week&rsquo;s meals
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400">0 meals</span>
+            </div>
+
+            <div className="rounded-[20px] bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                No meals scheduled yet
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-xs mx-auto">
+                Choose from 116+ authentic recipes across 25 cuisines tailored to your diet and kitchen appliances.
+              </p>
+              <button
+                type="button"
+                onClick={onStartNewPlan}
+                className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[#2563EB] dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                Create a meal plan
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -120,8 +228,71 @@ export function HomeView({
         </button>
       </div>
 
+      {/* Desktop 4-column executive summary strip */}
+      <div className="hidden lg:grid lg:grid-cols-4 gap-4">
+        <button
+          type="button"
+          onClick={onGoToPlanHub}
+          className="text-left rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 px-5 py-4 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active plans</p>
+          <p className="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+            {activePlans.length}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
+            {activePlans.reduce((n, p) => n + p.meals.length, 0)} scheduled meals this week
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onGoToGroceries}
+          className="text-left rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 px-5 py-4 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Store split savings</p>
+          <p className="text-2xl font-bold tracking-[-0.02em] text-[#16A34A] dark:text-emerald-400 tabular-nums mt-1">
+            {formatINR(comparison.savingsVsHighest)}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
+            vs ordering at priciest store
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onGoToGroceries}
+          className="text-left rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 px-5 py-4 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Pantry excluded</p>
+          <p className="text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+            {pantryExcludedCount}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate tabular-nums">
+            {pantryExcludedCount === 0
+              ? 'No leftovers reused yet'
+              : pantrySavedINR > 0
+                ? `${pantryExcludedCount} ${pantryExcludedCount === 1 ? 'item' : 'items'} · Saved ${formatINR(pantrySavedINR)}`
+                : `${pantryExcludedCount} ${pantryExcludedCount === 1 ? 'item' : 'items'} already at home`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenPrepSchedule}
+          className="text-left rounded-[18px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-700 px-5 py-4 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Next prep task</p>
+          <p className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate mt-1.5">
+            {nextPrepReminder ? nextPrepReminder.title : 'All caught up'}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
+            {nextPrepReminder ? `${nextPrepReminder.dayLabel} · ${nextPrepReminder.timeLabel}` : 'Open schedule'}
+          </p>
+        </button>
+      </div>
+
       {/* Responsive 2-column grid on desktop, single column stack on mobile */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
         {/* Left column: Hero Budget Card + Calorie & Nutrition Overview */}
         <div className="lg:col-span-5 space-y-4">
           {/* Hero Budget Card (Royal Blue #2563EB — matches reference screenshot) */}

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
-import { mealPlanRepository } from './data/storage';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { livePriceSyncRepository } from './data/livePriceSync';
+import { getDefaultState, mealPlanRepository } from './data/storage';
 import {
   buildPrepReminders,
   computeStoreComparison,
@@ -12,13 +12,39 @@ import {
   getSwapAlternatives,
 } from './domain/engine';
 import {
+  calculatePackLeftoverCarryover,
+  deductUsageFromPantry,
+  formatCompactQty,
+  removePantryStockEntry,
+  updatePantryStockEntry,
+} from './domain/pantryEngine';
+import {
+  ConsolidatedGroceryItem,
   DayOfWeek,
+  LivePriceSnapshot,
   MealPlan,
+  PantryStockItem,
   PersistedAppState,
   PlannedMeal,
   PriceCompareMode,
+  StorageType,
   WizardDraft,
 } from './domain/types';
+import {
+  User,
+  auth,
+  loadUserWorkspace,
+  onAuthStateChanged,
+  saveUserWorkspace,
+  signInWithGoogle,
+  signInWithPhonePassword,
+  signOutUser,
+  signUpWithPhonePassword,
+  syncPantryStockDiff,
+  upsertUserProfile,
+} from './lib/firebase';
+import { queueWelcomeEmail } from './services/emailService';
+import { AuthModal } from './components/AuthModal';
 import { AppTab, BottomNav } from './components/BottomNav';
 import { BaskitLogo } from './components/BaskitLogo';
 import { GroceriesView } from './components/GroceriesView';
@@ -27,7 +53,9 @@ import { NutritionSheet } from './components/NutritionSheet';
 import { PlanHubView } from './components/PlanHubView';
 import { PlanWizard } from './components/PlanWizard';
 import { PlayStoreGuideModal } from './components/PlayStoreGuideModal';
+import { PlayStorePrompt } from './components/PlayStorePrompt';
 import { PrepScheduleModal } from './components/PrepScheduleModal';
+import { ProfileMenu, SyncState } from './components/ProfileMenu';
 import { RecipeSheet } from './components/RecipeSheet';
 import { SavedPlansModal } from './components/SavedPlansModal';
 
@@ -41,9 +69,51 @@ export default function App() {
   const [showPrepSchedule, setShowPrepSchedule] = useState(false);
   const [showSavedPlans, setShowSavedPlans] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [recipeContext, setRecipeContext] = useState<{ meal: PlannedMeal; plan: MealPlan } | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // Sync persisted state to offline-first localStorage
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  // Firebase Auth & Cloud Sync state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>('guest');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
+  const lastSyncedPantryRef = useRef<PantryStockItem[]>([]);
+  const stateRef = useRef<PersistedAppState>(state);
+  stateRef.current = state;
+
+  // Live Price Sync state (cached offline-first + manual refresh)
+  const [liveSnapshot, setLiveSnapshot] = useState<LivePriceSnapshot | null>(() =>
+    livePriceSyncRepository.getCachedSnapshot(),
+  );
+  const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
+
+  useEffect(() => {
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  // Persist to offline-first localStorage immediately
   useEffect(() => {
     mealPlanRepository.saveState(state);
   }, [state]);
@@ -53,15 +123,147 @@ export default function App() {
     document.documentElement.classList.toggle('dark', state.darkMode);
   }, [state.darkMode]);
 
+  // Watch Google Auth state and hydrate cloud workspace
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      setAuthError(null);
+
+      if (!nextUser) {
+        hydratedUidRef.current = null;
+        setSyncState('guest');
+        return;
+      }
+
+      setSyncState('loading');
+      try {
+        const profile = await upsertUserProfile(nextUser);
+
+        // Queue welcome email exactly once for first-time Google sign-ins
+        if (profile.authProvider === 'google' && !profile.welcomeEmailSent && nextUser.email) {
+          const firstName =
+            nextUser.displayName?.trim().split(/\s+/)[0] ||
+            nextUser.email.split('@')[0] ||
+            'Chef';
+          void queueWelcomeEmail({
+            uid: nextUser.uid,
+            to: nextUser.email,
+            firstName,
+          });
+        }
+
+        const remote = await loadUserWorkspace(nextUser.uid);
+        if (remote) {
+          hydratedUidRef.current = nextUser.uid;
+          lastSyncedPantryRef.current = remote.pantryStock;
+          setState(remote);
+          setSyncState('synced');
+        } else {
+          // Brand-new accounts start cleanly with empty plans & groceries
+          const empty = getDefaultState(stateRef.current.darkMode);
+          await saveUserWorkspace(nextUser.uid, empty);
+          hydratedUidRef.current = nextUser.uid;
+          lastSyncedPantryRef.current = [];
+          setState(empty);
+          setSyncState('synced');
+        }
+      } catch {
+        setSyncState('error');
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Debounced cloud sync whenever signed-in user updates local workspace or pantryStock
+  useEffect(() => {
+    if (!user || hydratedUidRef.current !== user.uid) return;
+    setSyncState('saving');
+    const timer = window.setTimeout(async () => {
+      try {
+        const prevPantry = lastSyncedPantryRef.current;
+        const nextPantry = state.pantryStock;
+        await Promise.all([
+          saveUserWorkspace(user.uid, state),
+          syncPantryStockDiff(user.uid, prevPantry, nextPantry),
+        ]);
+        lastSyncedPantryRef.current = nextPantry;
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [state, user]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    await signInWithGoogle();
+  };
+
+  const handlePhoneSignIn = async (countryCode: string, phone: string, password: string) => {
+    setAuthError(null);
+    await signInWithPhonePassword(countryCode, phone, password);
+  };
+
+  const handlePhoneSignUp = async (
+    countryCode: string,
+    phone: string,
+    password: string,
+    displayName: string,
+  ) => {
+    setAuthError(null);
+    await signUpWithPhonePassword(countryCode, phone, password, displayName);
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    try {
+      await signOutUser();
+      // Immediately clear user session state so Home, Plan, and Groceries revert to empty states
+      hydratedUidRef.current = null;
+      const clean = getDefaultState(stateRef.current.darkMode);
+      mealPlanRepository.clearState();
+      setState(clean);
+      setSelectedPlanId(null);
+      setRecipeContext(null);
+      setShowWizard(false);
+      setActiveTab('home');
+    } catch {
+      setAuthError('Could not sign out right now. Please try again.');
+    }
+  };
+
   const activePlans = useMemo(() => getActivePlans(state.plans), [state.plans]);
   const preferredPool = useMemo(() => getPreferredStorePool(activePlans), [activePlans]);
   const boughtIds = useMemo(() => new Set(state.boughtIngredientIds), [state.boughtIngredientIds]);
   const alreadyHaveIds = useMemo(() => new Set(state.alreadyHaveIds), [state.alreadyHaveIds]);
 
   const groceryItems = useMemo(
-    () => consolidateGroceries(activePlans, state.compareMode, preferredPool),
-    [activePlans, state.compareMode, preferredPool],
+    () =>
+      consolidateGroceries(
+        activePlans,
+        state.compareMode,
+        preferredPool,
+        liveSnapshot,
+        state.pantryStock,
+        state.pantryOverrides,
+      ),
+    [activePlans, state.compareMode, preferredPool, liveSnapshot, state.pantryStock, state.pantryOverrides],
   );
+
+  const handleRefreshPrices = useCallback(async () => {
+    if (isRefreshingPrices) return;
+    const ids = Array.from(new Set(groceryItems.map((i) => i.ingredientId)));
+    if (ids.length === 0) return;
+    setIsRefreshingPrices(true);
+    try {
+      const fresh = await livePriceSyncRepository.fetchLatestPrices(ids);
+      setLiveSnapshot(fresh);
+    } finally {
+      setIsRefreshingPrices(false);
+    }
+  }, [groceryItems, isRefreshingPrices]);
 
   const comparison = useMemo(
     () => computeStoreComparison(groceryItems, state.compareMode, preferredPool, alreadyHaveIds),
@@ -87,9 +289,40 @@ export default function App() {
     () => groceryItems.filter((i) => boughtIds.has(i.ingredientId)).length,
     [groceryItems, boughtIds],
   );
+  const { pantryExcludedCount, pantrySavedINR } = useMemo(() => {
+    let count = 0;
+    let saved = 0;
+    for (const item of groceryItems) {
+      const manual = alreadyHaveIds.has(item.ingredientId);
+      const pm = item.pantryMatch;
+      const autoSavings =
+        pm && pm.overrideMode !== 'buy_fresh' ? pm.estimatedSavingsINR : 0;
+      const isAutoCovered =
+        Boolean(pm) && item.netQtyToBuy <= 0 && pm!.overrideMode !== 'buy_fresh';
+      if (manual || isAutoCovered) {
+        count += 1;
+        saved += manual ? item.fullPriceWithoutPantry : autoSavings;
+      } else if (autoSavings > 0) {
+        count += 1;
+        saved += autoSavings;
+      }
+    }
+    return { pantryExcludedCount: count, pantrySavedINR: saved };
+  }, [groceryItems, alreadyHaveIds]);
+
   const remainingCount = useMemo(
-    () => groceryItems.filter((i) => !boughtIds.has(i.ingredientId) && !alreadyHaveIds.has(i.ingredientId)).length,
+    () =>
+      groceryItems.filter(
+        (i) =>
+          !boughtIds.has(i.ingredientId) &&
+          !alreadyHaveIds.has(i.ingredientId) &&
+          !(i.pantryMatch && i.netQtyToBuy <= 0 && i.pantryMatch.overrideMode !== 'buy_fresh'),
+      ).length,
     [groceryItems, boughtIds, alreadyHaveIds],
+  );
+  const nextPrepReminder = useMemo(
+    () => prepReminders.find((r) => r.enabled) ?? prepReminders[0] ?? null,
+    [prepReminders],
   );
 
   const handleTogglePlanActive = (planId: string) => {
@@ -125,11 +358,15 @@ export default function App() {
   };
 
   const handleDeletePlan = (planId: string) => {
+    const target = stateRef.current.plans.find((p) => p.id === planId);
     setState((prev) => ({
       ...prev,
       plans: prev.plans.filter((p) => p.id !== planId),
     }));
     if (selectedPlanId === planId) setSelectedPlanId(null);
+    if (target) {
+      showToast(`Deleted "${target.name}"`);
+    }
   };
 
   const handleCompleteWizard = (draft: WizardDraft) => {
@@ -166,16 +403,34 @@ export default function App() {
   };
 
   const handleToggleBought = (id: string) => {
+    const matchedItem = groceryItems.find((i) => i.ingredientId === id);
+    const wasBought = stateRef.current.boughtIngredientIds.includes(id);
+    let carryoverToast: string | null = null;
+
     setState((prev) => {
       const exists = prev.boughtIngredientIds.includes(id);
+      let nextPantry = prev.pantryStock;
+
+      // Automatically save leftover pack surplus to Home Pantry when checked as Bought
+      if (!exists && matchedItem && matchedItem.netQtyToBuy > 0) {
+        const res = calculatePackLeftoverCarryover(matchedItem, prev.pantryStock);
+        nextPantry = res.updatedStock;
+        carryoverToast = res.toastMessage;
+      }
+
       return {
         ...prev,
+        pantryStock: nextPantry,
         boughtIngredientIds: exists
           ? prev.boughtIngredientIds.filter((x) => x !== id)
           : [...prev.boughtIngredientIds, id],
         alreadyHaveIds: prev.alreadyHaveIds.filter((x) => x !== id),
       };
     });
+
+    if (!wasBought && carryoverToast) {
+      showToast(carryoverToast);
+    }
   };
 
   const handleToggleAlreadyHave = (id: string) => {
@@ -191,13 +446,87 @@ export default function App() {
     });
   };
 
-  const handleMarkAllBought = () => {
+  const handleSetPantryOverride = (ingredientId: string, mode: 'buy_fresh' | 'use_home' | null) => {
+    setState((prev) => {
+      const next = { ...prev.pantryOverrides };
+      if (mode === null) {
+        delete next[ingredientId];
+      } else {
+        next[ingredientId] = mode;
+      }
+      return { ...prev, pantryOverrides: next };
+    });
+  };
+
+  const handleUpdatePantryStock = (
+    stockId: string,
+    patch: { quantityRemaining?: number; storageType?: StorageType },
+  ) => {
     setState((prev) => ({
       ...prev,
-      boughtIngredientIds: groceryItems
-        .filter((i) => !prev.alreadyHaveIds.includes(i.ingredientId))
-        .map((i) => i.ingredientId),
+      pantryStock: updatePantryStockEntry(prev.pantryStock, stockId, patch),
     }));
+    showToast(
+      patch.storageType === 'Freezer'
+        ? 'Moved to Freezer — shelf life extended automatically'
+        : 'Updated Home Pantry stock',
+    );
+  };
+
+  const handleRemovePantryStock = (stockId: string) => {
+    setState((prev) => ({
+      ...prev,
+      pantryStock: removePantryStockEntry(prev.pantryStock, stockId),
+    }));
+    showToast('Cleared item from Home Pantry');
+  };
+
+  const handleConfirmUseHomeStock = (item: ConsolidatedGroceryItem) => {
+    setState((prev) => {
+      const nextPantry = deductUsageFromPantry(
+        prev.pantryStock,
+        item.ingredientId,
+        item.totalQty,
+        item.baseUnit,
+      );
+      return {
+        ...prev,
+        pantryStock: nextPantry,
+        boughtIngredientIds: prev.boughtIngredientIds.includes(item.ingredientId)
+          ? prev.boughtIngredientIds
+          : [...prev.boughtIngredientIds, item.ingredientId],
+      };
+    });
+    showToast(
+      `Deducted ${formatCompactQty(item.totalQty, item.baseUnit)} ${item.name} from Home Pantry`,
+    );
+  };
+
+  const handleMarkAllBought = () => {
+    let savedSurplusCount = 0;
+    setState((prev) => {
+      let nextPantry = prev.pantryStock;
+      const toBuyIds: string[] = [];
+      for (const item of groceryItems) {
+        if (prev.alreadyHaveIds.includes(item.ingredientId)) continue;
+        toBuyIds.push(item.ingredientId);
+        if (!prev.boughtIngredientIds.includes(item.ingredientId) && item.netQtyToBuy > 0) {
+          const res = calculatePackLeftoverCarryover(item, nextPantry);
+          if (res.savedItem) savedSurplusCount += 1;
+          nextPantry = res.updatedStock;
+        }
+      }
+      return {
+        ...prev,
+        pantryStock: nextPantry,
+        boughtIngredientIds: toBuyIds,
+      };
+    });
+    if (savedSurplusCount > 0) {
+      showToast(
+        `Saved ${savedSurplusCount} leftover ${savedSurplusCount === 1 ? 'item' : 'items'} to Home Pantry`,
+      );
+    }
   };
 
   const handleClearBought = () => {
@@ -236,13 +565,18 @@ export default function App() {
     <div className="min-h-dvh bg-[#F8FAFC] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100">
       {/* Crisp Top Bar — single row, 3 zones */}
       <header className="sticky top-0 z-30 bg-[#F8FAFC]/90 dark:bg-[#0B1120]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Icon + Wordmark */}
           <button
             type="button"
             onClick={() => {
               setShowWizard(false);
               setSelectedPlanId(null);
+              setRecipeContext(null);
+              setShowNutritionSheet(false);
+              setShowPrepSchedule(false);
+              setShowSavedPlans(false);
+              setShowSettings(false);
               setActiveTab('home');
             }}
             className="inline-flex items-center gap-2 text-lg font-bold tracking-[-0.03em] text-[#0F172A] dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
@@ -252,7 +586,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Desktop 3-tab navigation */}
-          <nav aria-label="Desktop navigation" className="hidden md:flex items-center gap-7 text-sm font-medium">
+          <nav aria-label="Desktop navigation" className="hidden md:flex items-center gap-8 text-sm font-medium">
             {([
               { id: 'home', label: 'Home' },
               { id: 'plan', label: 'Plan' },
@@ -265,6 +599,11 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setShowWizard(false);
+                    setRecipeContext(null);
+                    setShowNutritionSheet(false);
+                    setShowPrepSchedule(false);
+                    setShowSavedPlans(false);
+                    setShowSettings(false);
                     setActiveTab(tab.id);
                     if (tab.id !== 'plan') setSelectedPlanId(null);
                   }}
@@ -281,20 +620,21 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single subtle preferences action */}
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            aria-label="Open preferences"
-            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-          </button>
+          {/* Zone 3: Top-right Profile & Account menu */}
+          <ProfileMenu
+            user={user}
+            authReady={authReady}
+            syncState={syncState}
+            authError={authError}
+            onOpenAuthModal={() => setShowAuthModal(true)}
+            onSignOut={handleSignOut}
+            onOpenPreferences={() => setShowSettings(true)}
+          />
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pb-14">
         {showWizard ? (
           <PlanWizard
             onCancel={() => setShowWizard(false)}
@@ -307,11 +647,15 @@ export default function App() {
             totalBudget={totalBudget}
             totalItemsCount={groceryItems.length}
             boughtItemsCount={boughtCount}
+            pantryExcludedCount={pantryExcludedCount}
+            pantrySavedINR={pantrySavedINR}
+            nextPrepReminder={nextPrepReminder}
             nutrition={nutrition}
             today={selectedDay}
             onSelectDay={setSelectedDay}
             onGoToGroceries={() => setActiveTab('groceries')}
             onOpenNutritionSheet={() => setShowNutritionSheet(true)}
+            onOpenPrepSchedule={() => setShowPrepSchedule(true)}
             onOpenRecipe={(meal, plan) => setRecipeContext({ meal, plan })}
             onStartNewPlan={() => setShowWizard(true)}
             onGoToPlanHub={() => {
@@ -325,6 +669,7 @@ export default function App() {
             selectedPlanId={selectedPlanId}
             onSelectPlanId={setSelectedPlanId}
             onTogglePlanActive={handleTogglePlanActive}
+            onDeletePlan={handleDeletePlan}
             onStartNewPlan={() => setShowWizard(true)}
             onOpenExistingPlans={() => setShowSavedPlans(true)}
             onOpenPrepSchedule={() => setShowPrepSchedule(true)}
@@ -339,10 +684,19 @@ export default function App() {
             comparison={comparison}
             boughtIds={boughtIds}
             alreadyHaveIds={alreadyHaveIds}
+            pantryStock={state.pantryStock}
             compareMode={state.compareMode}
+            priceSnapshotSource={isOffline ? 'offline_estimate' : (liveSnapshot?.source ?? 'offline_estimate')}
+            lastSyncedAt={liveSnapshot?.syncedAt ?? null}
+            isRefreshingPrices={isRefreshingPrices}
+            onRefreshPrices={() => void handleRefreshPrices()}
             onChangeCompareMode={handleChangeCompareMode}
             onToggleBought={handleToggleBought}
             onToggleAlreadyHave={handleToggleAlreadyHave}
+            onSetPantryOverride={handleSetPantryOverride}
+            onUpdatePantryStock={handleUpdatePantryStock}
+            onRemovePantryStock={handleRemovePantryStock}
+            onConfirmUseHomeStock={handleConfirmUseHomeStock}
             onMarkAllBought={handleMarkAllBought}
             onClearBought={handleClearBought}
             onStartNewPlan={() => setShowWizard(true)}
@@ -350,11 +704,19 @@ export default function App() {
         )}
       </main>
 
+      {/* Mobile-only dismissible Play Store prompt */}
+      <PlayStorePrompt />
+
       {/* Strictly 3-Tab Mobile Bottom Navigation Bar */}
       {!showWizard && (
         <BottomNav
           activeTab={activeTab}
           onSelectTab={(tab) => {
+            setRecipeContext(null);
+            setShowNutritionSheet(false);
+            setShowPrepSchedule(false);
+            setShowSavedPlans(false);
+            setShowSettings(false);
             setActiveTab(tab);
             if (tab !== 'plan') setSelectedPlanId(null);
           }}
@@ -411,6 +773,28 @@ export default function App() {
           onResetDemoData={handleResetDemoData}
           onClose={() => setShowSettings(false)}
         />
+      )}
+
+      {showAuthModal && (
+        <AuthModal
+          authReady={authReady}
+          onClose={() => setShowAuthModal(false)}
+          onGoogleSignIn={handleGoogleSignIn}
+          onPhoneSignIn={handlePhoneSignIn}
+          onPhoneSignUp={handlePhoneSignUp}
+        />
+      )}
+
+      {/* Subtle leftover carryover toast banner */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] sm:max-w-md px-4 py-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs sm:text-sm font-medium shadow-lg border border-slate-800 dark:border-slate-200 flex items-center gap-2.5"
+        >
+          <span className="w-2 h-2 rounded-full bg-[#16A34A] shrink-0" aria-hidden="true" />
+          <span className="leading-snug">{toastMessage}</span>
+        </div>
       )}
     </div>
   );

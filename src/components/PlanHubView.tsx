@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
+  CalendarDays,
   ChevronRight,
   Plus,
   RefreshCw,
   ShoppingCart,
+  Trash2,
 } from 'lucide-react';
 import { RECIPE_MAP } from '../data/recipes';
 import {
@@ -33,6 +35,7 @@ interface PlanHubViewProps {
   selectedPlanId: string | null;
   onSelectPlanId: (id: string | null) => void;
   onTogglePlanActive: (id: string) => void;
+  onDeletePlan: (id: string) => void;
   onStartNewPlan: () => void;
   onOpenExistingPlans: () => void;
   onOpenPrepSchedule: () => void;
@@ -47,6 +50,7 @@ export function PlanHubView({
   selectedPlanId,
   onSelectPlanId,
   onTogglePlanActive,
+  onDeletePlan,
   onStartNewPlan,
   onOpenExistingPlans,
   onOpenPrepSchedule,
@@ -56,6 +60,7 @@ export function PlanHubView({
   boughtIds,
 }: PlanHubViewProps) {
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>('Mon');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const visiblePlans = plans.filter((p) => !p.isArchived);
   const activePlans = visiblePlans.filter((p) => p.isActive);
@@ -81,15 +86,52 @@ export function PlanHubView({
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => onSelectPlanId(null)}
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onSelectPlanId(null);
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             Back
           </button>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {selectedPlan.peopleCount} {selectedPlan.peopleCount === 1 ? 'person' : 'people'} · {selectedPlan.meals.length} meals
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">
+              {selectedPlan.peopleCount} {selectedPlan.peopleCount === 1 ? 'person' : 'people'} · {selectedPlan.meals.length} meals
+            </span>
+            {confirmDeleteId === selectedPlan.id ? (
+              <div className="inline-flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-full px-2.5 py-1">
+                <span className="text-xs font-medium text-rose-700 dark:text-rose-300">Delete?</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline px-1 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    onDeletePlan(selectedPlan.id);
+                  }}
+                  className="text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-full px-2.5 py-0.5 transition-colors cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Delete ${selectedPlan.name}`}
+                onClick={() => setConfirmDeleteId(selectedPlan.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            )}
+          </div>
         </div>
 
         <div>
@@ -97,7 +139,10 @@ export function PlanHubView({
             {selectedPlan.name}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            {DIET_LABELS[selectedPlan.diet]} · {CUISINE_LABELS[selectedPlan.cuisine]}
+            {DIET_LABELS[selectedPlan.diet]} ·{' '}
+            {selectedPlan.cuisines && selectedPlan.cuisines.length > 0
+              ? selectedPlan.cuisines.map((c) => CUISINE_LABELS[c]).join(', ')
+              : CUISINE_LABELS[selectedPlan.cuisine]}
           </p>
         </div>
 
@@ -268,31 +313,66 @@ export function PlanHubView({
         </button>
       </div>
 
-      {/* Primary action buttons */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={onStartNewPlan}
-          className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" strokeWidth={2.5} />
-          New Plan
-        </button>
-        <button
-          type="button"
-          onClick={onOpenExistingPlans}
-          className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-white dark:bg-slate-900 border border-[#2563EB] text-[#2563EB] dark:text-blue-400 text-sm font-semibold hover:bg-[#EFF6FF] dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
-        >
-          View Existing Plans
-        </button>
-      </div>
+      {/* Empty State when no visible plans exist */}
+      {visiblePlans.length === 0 ? (
+        <div className="max-w-lg mx-auto py-8 sm:py-12">
+          <div className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 sm:p-10 text-center">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#EFF6FF] dark:bg-blue-950/60 flex items-center justify-center text-[#2563EB] dark:text-blue-400">
+              <CalendarDays className="w-7 h-7" strokeWidth={1.75} />
+            </div>
+            <h2 className="text-xl font-semibold tracking-[-0.02em] text-slate-900 dark:text-slate-100 mt-5">
+              Plan your first meal
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-sm mx-auto leading-relaxed">
+              Set your budget, people count, cuisines, and kitchen appliances. Baskit builds the menu and shopping list automatically.
+            </p>
+            <div className="mt-6 flex flex-col items-center gap-3">
+              <button
+                type="button"
+                onClick={onStartNewPlan}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 py-3.5 px-6 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                Create New Plan
+              </button>
+              <button
+                type="button"
+                disabled={plans.filter((p) => p.isArchived).length === 0}
+                onClick={onOpenExistingPlans}
+                className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                View archived plans ({plans.filter((p) => p.isArchived).length})
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Primary action buttons */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={onStartNewPlan}
+              className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.5} />
+              New Plan
+            </button>
+            <button
+              type="button"
+              onClick={onOpenExistingPlans}
+              className="flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-white dark:bg-slate-900 border border-[#2563EB] text-[#2563EB] dark:text-blue-400 text-sm font-semibold hover:bg-[#EFF6FF] dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
+            >
+              View Existing Plans
+            </button>
+          </div>
 
-      {/* Stacked Plans List */}
-      <div className="space-y-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Active &amp; ready plans
-          </h2>
+          {/* Stacked Plans List */}
+          <div className="space-y-3">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Active &amp; ready plans
+              </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
             Toggle to overlay
           </span>
@@ -346,26 +426,61 @@ export function PlanHubView({
                   </button>
                 </div>
 
-                <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                  <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+                <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 dark:text-slate-300 tabular-nums truncate">
                     <strong className="font-semibold text-slate-900 dark:text-slate-100">
                       {formatINR(pComp.activeTotal)}
                     </strong>{' '}
                     of {formatINR(plan.weeklyBudget)} · {DIET_LABELS[plan.diet]}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectPlanId(plan.id)}
-                    className="font-semibold text-[#2563EB] dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
-                  >
-                    Open plan →
-                  </button>
+                  {confirmDeleteId === plan.id ? (
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:underline px-1 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          onDeletePlan(plan.id);
+                        }}
+                        className="text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Delete ${plan.name}`}
+                        title="Delete plan"
+                        onClick={() => setConfirmDeleteId(plan.id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectPlanId(plan.id)}
+                        className="font-semibold text-[#2563EB] dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Open plan →
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
-        </div>
-      </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

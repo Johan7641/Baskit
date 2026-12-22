@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Package visibility declarations required on Android 11+ (API 30+) for deep-link handoff -->
+    <queries>
+        <package android:name="com.grofers.customerapp" />       <!-- Blinkit -->
+        <package android:name="in.swiggy.android" />             <!-- Swiggy Instamart -->
+        <package android:name="com.zeptoconsumerapp" />          <!-- Zepto -->
+        <package android:name="com.bigbasket.mobileapp" />       <!-- BigBasket -->
+        <package android:name="in.dmart" />                      <!-- DMart Ready -->
+        <package android:name="com.ril.jiomart" />               <!-- Reliance Smart / JioMart -->
+        <package android:name="com.lulu.hypermarket" />          <!-- Lulu Hypermarket -->
+        <package android:name="com.whatsapp" />                  <!-- WhatsApp -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Baskit"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+</manifest>

@@ -1,4 +1,5 @@
 import { GroceryCategory, IngredientCatalogItem, StoreId } from '../domain/types';
+import { GLOBAL_INGREDIENTS } from './ingredientsGlobal';
 
 function makePrices(
   base: number,
@@ -507,6 +508,7 @@ export const INGREDIENTS: IngredientCatalogItem[] = [
     referencePackQty: 100,
     prices: makePrices(54, { [StoreId.Lulu]: 0.87, [StoreId.DMart]: 0.89 }),
   },
+  ...GLOBAL_INGREDIENTS,
 ];
 
 export const INGREDIENT_MAP: Record<string, IngredientCatalogItem> = INGREDIENTS.reduce(

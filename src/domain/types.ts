@@ -31,13 +31,94 @@ export enum ApplianceId {
 }
 
 export enum CuisineId {
+  // Indian Regional
   SouthIndian = 'south_indian',
   NorthIndian = 'north_indian',
+  Punjabi = 'punjabi',
   Maharashtrian = 'maharashtrian',
   Bengali = 'bengali',
+  Gujarati = 'gujarati',
+  Hyderabadi = 'hyderabadi',
+  CoastalKonkani = 'coastal_konkani',
+  // European & Western
+  Italian = 'italian',
+  American = 'american',
+  Mexican = 'mexican',
+  Mediterranean = 'mediterranean',
+  French = 'french',
+  Spanish = 'spanish',
+  British = 'british',
+  // Asian & Middle Eastern
+  Chinese = 'chinese',
+  Japanese = 'japanese',
+  Korean = 'korean',
+  Thai = 'thai',
+  Vietnamese = 'vietnamese',
+  MiddleEastern = 'middle_eastern',
+  // Lifestyle & Quick Options
   Continental = 'continental',
+  HealthyBowls = 'healthy_bowls',
+  HostelKettle = 'hostel_kettle',
   All = 'all',
 }
+
+export interface CuisineGroup {
+  id: string;
+  label: string;
+  cuisines: CuisineId[];
+}
+
+export const CUISINE_GROUPS: CuisineGroup[] = [
+  {
+    id: 'indian_regional',
+    label: 'Indian Regional',
+    cuisines: [
+      CuisineId.SouthIndian,
+      CuisineId.NorthIndian,
+      CuisineId.Punjabi,
+      CuisineId.Maharashtrian,
+      CuisineId.Bengali,
+      CuisineId.Gujarati,
+      CuisineId.Hyderabadi,
+      CuisineId.CoastalKonkani,
+    ],
+  },
+  {
+    id: 'european_western',
+    label: 'European & Western',
+    cuisines: [
+      CuisineId.Italian,
+      CuisineId.American,
+      CuisineId.Mexican,
+      CuisineId.Mediterranean,
+      CuisineId.French,
+      CuisineId.Spanish,
+      CuisineId.British,
+    ],
+  },
+  {
+    id: 'asian_middle_eastern',
+    label: 'Asian & Middle Eastern',
+    cuisines: [
+      CuisineId.Chinese,
+      CuisineId.Japanese,
+      CuisineId.Korean,
+      CuisineId.Thai,
+      CuisineId.Vietnamese,
+      CuisineId.MiddleEastern,
+    ],
+  },
+  {
+    id: 'lifestyle_quick',
+    label: 'Lifestyle & Quick Options',
+    cuisines: [
+      CuisineId.Continental,
+      CuisineId.HealthyBowls,
+      CuisineId.HostelKettle,
+      CuisineId.All,
+    ],
+  },
+];
 
 export enum PrepTimeFilter {
   Quick = 'quick',       // 5–10 min
@@ -106,11 +187,52 @@ export const DIET_LABELS: Record<DietType, string> = {
 export const CUISINE_LABELS: Record<CuisineId, string> = {
   [CuisineId.SouthIndian]: 'South Indian / Kerala',
   [CuisineId.NorthIndian]: 'North Indian',
+  [CuisineId.Punjabi]: 'Punjabi',
   [CuisineId.Maharashtrian]: 'Maharashtrian',
   [CuisineId.Bengali]: 'Bengali',
-  [CuisineId.Continental]: 'Continental / Indo-Chinese',
+  [CuisineId.Gujarati]: 'Gujarati',
+  [CuisineId.Hyderabadi]: 'Hyderabadi',
+  [CuisineId.CoastalKonkani]: 'Coastal / Konkani',
+  [CuisineId.Italian]: 'Italian',
+  [CuisineId.American]: 'American',
+  [CuisineId.Mexican]: 'Mexican & Tex-Mex',
+  [CuisineId.Mediterranean]: 'Mediterranean & Greek',
+  [CuisineId.French]: 'French',
+  [CuisineId.Spanish]: 'Spanish',
+  [CuisineId.British]: 'British / Classic Comfort',
+  [CuisineId.Chinese]: 'Chinese & Indo-Chinese',
+  [CuisineId.Japanese]: 'Japanese',
+  [CuisineId.Korean]: 'Korean',
+  [CuisineId.Thai]: 'Thai',
+  [CuisineId.Vietnamese]: 'Vietnamese',
+  [CuisineId.MiddleEastern]: 'Middle Eastern / Lebanese',
+  [CuisineId.Continental]: 'Continental',
+  [CuisineId.HealthyBowls]: 'Healthy / High-Protein Bowls',
+  [CuisineId.HostelKettle]: 'Quick Hostel / Kettle Meals',
   [CuisineId.All]: 'Mix of All',
 };
+
+export enum StockStatus {
+  InStock = 'in_stock',
+  LowStock = 'low_stock',
+  OutOfStock = 'out_of_stock',
+}
+
+export interface LiveStoreQuote {
+  matchedProductName: string;
+  packSizeLabel: string;
+  packQty: number; // in ingredient baseUnit
+  pricePerPack: number; // INR for one purchasable pack
+  stockStatus: StockStatus;
+  lastUpdatedAt: string | null;
+  isEstimated: boolean;
+}
+
+export interface LivePriceSnapshot {
+  quotes: Record<string, Partial<Record<StoreId, LiveStoreQuote>>>;
+  syncedAt: string | null;
+  source: 'live_proxy' | 'cached' | 'offline_estimate';
+}
 
 export interface StoreInfo {
   id: StoreId;
@@ -121,6 +243,10 @@ export interface StoreInfo {
   accentHex: string;
   tintHex: string;
   monogram: string;
+  androidPackage?: string;
+  deepLinkScheme?: string;
+  webSearchUrlTemplate?: string;
+  playStoreUrl?: string;
 }
 
 export type IngredientUnit = 'g' | 'kg' | 'ml' | 'L' | 'pcs' | 'tbsp' | 'tsp';
@@ -189,6 +315,7 @@ export interface MealPlan {
   diet: DietType;
   exclusions: string[];
   cuisine: CuisineId;
+  cuisines?: CuisineId[];
   appliances: ApplianceId[];
   prepTime: PrepTimeFilter;
   weeklyBudget: number;
@@ -197,20 +324,93 @@ export interface MealPlan {
   createdAt: string;
 }
 
+export interface StoreQuoteSummary {
+  matchedProductName: string;
+  packSizeLabel: string;
+  packQty: number;
+  packsNeeded: number;
+  pricePerPack: number;
+  totalPrice: number;
+  pricePerUnitLabel: string;
+  stockStatus: StockStatus;
+  lastUpdatedAt: string | null;
+  isEstimated: boolean;
+}
+
+export type PantryCategory =
+  | 'Produce'
+  | 'Dairy'
+  | 'Meat & Fish'
+  | 'Grains & Pulses'
+  | 'Spices & Oils'
+  | 'Bakery'
+  | 'Frozen';
+
+export type StorageType = 'Pantry' | 'Fridge' | 'Freezer';
+
+export type PantryStockUnit = 'g' | 'kg' | 'ml' | 'L' | 'pcs';
+
+export interface PantryStockItem {
+  id: string;
+  ingredientId: string;
+  ingredientName: string;
+  category: PantryCategory;
+  quantityRemaining: number;
+  unit: PantryStockUnit;
+  sourcePlanId: string;
+  sourcePlanName?: string;
+  purchasedDate: string; // ISO date YYYY-MM-DD
+  estimatedShelfLifeDays: number;
+  storageType: StorageType;
+  expiryDate: string; // ISO date YYYY-MM-DD
+}
+
+export type PantryMatchStatus =
+  | 'none'
+  | 'covered_fresh'      // Case A: Fresh & enough in stock
+  | 'partial_fresh'      // Case B: Fresh, partial stock (buy shortfall)
+  | 'expiring_soon'      // Case C1: <= 2 days left
+  | 'expired';           // Case C2: Past expiryDate
+
+export interface PantryItemMatch {
+  status: PantryMatchStatus;
+  stockItem: PantryStockItem;
+  stockQtyBase: number;          // normalized to g | ml | pcs
+  requiredQtyBase: number;
+  shortfallQtyBase: number;
+  daysUntilExpiry: number;       // negative when expired
+  daysSincePurchase: number;
+  estimatedSavingsINR: number;   // value saved by reusing leftover stock
+  overrideMode?: 'buy_fresh' | 'use_home';
+}
+
 export interface ConsolidatedGroceryItem {
   ingredientId: string;
   name: string;
   category: GroceryCategory;
   baseUnit: 'g' | 'ml' | 'pcs';
-  totalQty: number;
+  totalQty: number;              // raw recipe qty required
+  netQtyToBuy: number;           // after fresh pantry stock deduction (equals totalQty if none or buy_fresh)
   formattedQty: string;
   packsNeeded: number;
   referencePackLabel: string;
+  matchedProductName: string;
+  packQty: number;
+  pricePerPack: number;
+  pricePerUnitLabel: string;
+  stockStatus: StockStatus;
+  lastUpdatedAt: string | null;
+  isEstimated: boolean;
+  fallbackFromStore?: StoreId;
   assignedStore: StoreId;
-  estimatedPrice: number; // INR
+  estimatedPrice: number;        // INR total for actual purchasable packs of netQtyToBuy (0 if fully covered)
+  fullPriceWithoutPantry: number;
   storePrices: Record<StoreId, number>;
+  storeQuotes: Record<StoreId, StoreQuoteSummary>;
   usedInPlans: string[];
+  usedInPlanIds: string[];
   usedInMeals: string[];
+  pantryMatch?: PantryItemMatch;
 }
 
 export interface StoreBasketTotal {
@@ -275,16 +475,21 @@ export interface WizardDraft {
   diet: DietType;
   exclusionsText: string;
   cuisine: CuisineId;
+  cuisines?: CuisineId[];
   appliances: ApplianceId[];
   prepTime: PrepTimeFilter;
   weeklyBudget: number;
   preferredStores: StoreId[];
 }
 
+export type AuthProviderType = 'google' | 'phone_password';
+
 export interface PersistedAppState {
   plans: MealPlan[];
   boughtIngredientIds: string[];
   alreadyHaveIds: string[];
+  pantryStock: PantryStockItem[];
+  pantryOverrides: Record<string, 'buy_fresh' | 'use_home'>;
   reminderStates: Record<string, boolean>;
   compareMode: PriceCompareMode;
   dailyCalorieGoal: number;

@@ -1,0 +1,18 @@
+{
+  "name": "Baskit — Meal Prep & Smart Grocery Planner",
+  "short_name": "Baskit",
+  "description": "Minimalist weekly Indian meal prep, nutrition overview, and smart grocery price-comparison planner.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#2563EB",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_1b7591d1242f3cc8_998b36fd.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { Bell, Check, Clock, RefreshCw, X } from 'lucide-react';
 import { INGREDIENT_MAP } from '../data/ingredients';
+import { CATEGORY_FALLBACK_BG, getIngredientImage, getRecipeImage } from '../data/media';
 import { RECIPE_MAP } from '../data/recipes';
 import { formatQuantity, getSwapAlternatives } from '../domain/engine';
 import {
   APPLIANCE_LABELS,
   DIET_LABELS,
+  DietType,
   MEAL_SLOT_LABELS,
   MealPlan,
   PlannedMeal,
   Recipe,
 } from '../domain/types';
+import { BaskitImage } from './BaskitImage';
 import { DishVisual } from './DishVisual';
 
 interface RecipeSheetProps {
@@ -36,10 +39,13 @@ export function RecipeSheet({
 
   const steps = recipe.applianceSteps?.[meal.appliance] ?? recipe.defaultSteps;
   const alternatives: Recipe[] = getSwapAlternatives(meal, plan);
+  const isNonVeg = recipe.diet === DietType.NonVeg;
+  const isEgg = recipe.diet === DietType.EggVeg;
+  const dotColor = isNonVeg ? '#DC2626' : isEgg ? '#D97706' : '#16A34A';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -47,27 +53,59 @@ export function RecipeSheet({
         aria-modal="true"
         aria-labelledby="recipe-sheet-title"
         onClick={(e) => e.stopPropagation()}
-        className="animate-sheet w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90dvh] flex flex-col overflow-hidden"
+        className="animate-sheet w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[92dvh] flex flex-col overflow-hidden"
       >
-        {/* Drag handle on mobile */}
-        <div className="sm:hidden pt-3 pb-1 flex justify-center">
-          <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
-        </div>
+        {/* Edge-to-edge 16:9 Hero Photograph with subtle bottom gradient fade */}
+        <div className="relative w-full aspect-video shrink-0 overflow-hidden bg-slate-100 dark:bg-slate-800">
+          <BaskitImage
+            src={getRecipeImage(recipe.id)}
+            alt={recipe.name}
+            containerClassName="w-full h-full"
+            fallbackBg={recipe.accentPalette.bg}
+            eager
+          />
+          {/* Subtle top & bottom gradient scrims for crisp readability */}
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-slate-950/25 pointer-events-none"
+            aria-hidden="true"
+          />
 
-        {/* Header */}
-        <div className="px-5 pt-4 pb-4 border-b border-slate-100 dark:border-slate-800 flex items-start gap-4">
-          <DishVisual recipe={recipe} size="lg" />
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-[#2563EB] dark:text-blue-400">
-              {meal.day} · {MEAL_SLOT_LABELS[meal.slot]} · {DIET_LABELS[recipe.diet]}
-            </p>
+          {/* Mobile drag handle */}
+          <div className="sm:hidden absolute top-2.5 inset-x-0 flex justify-center pointer-events-none">
+            <span className="w-10 h-1 rounded-full bg-white/60 backdrop-blur-sm" />
+          </div>
+
+          {/* Close button */}
+          <button
+            type="button"
+            aria-label="Close recipe details"
+            onClick={onClose}
+            className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-slate-800 shadow-sm flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+
+          {/* Title overlay over subtle bottom gradient */}
+          <div className="absolute inset-x-0 bottom-0 px-5 pb-4 pt-8 text-white">
+            <div className="flex items-center gap-2 text-xs font-medium text-white/90">
+              <span
+                className="w-3.5 h-3.5 rounded-[3px] bg-white flex items-center justify-center border shrink-0"
+                style={{ borderColor: dotColor }}
+                aria-hidden="true"
+              >
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
+              </span>
+              <span>
+                {meal.day} · {MEAL_SLOT_LABELS[meal.slot]} · {DIET_LABELS[recipe.diet]}
+              </span>
+            </div>
             <h2
               id="recipe-sheet-title"
-              className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 mt-0.5 leading-snug"
+              className="text-xl sm:text-2xl font-semibold tracking-tight text-white mt-1 leading-snug drop-shadow-xs"
             >
               {recipe.name}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums flex items-center gap-1.5 flex-wrap">
+            <p className="text-xs text-white/85 mt-1 tabular-nums flex items-center gap-1.5 flex-wrap">
               <span className="inline-flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
                 {recipe.prepMinutes} min
@@ -78,14 +116,6 @@ export function RecipeSheet({
               <span>{recipe.caloriesPerServing} kcal</span>
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Close recipe details"
-            onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Scrollable body */}
@@ -147,10 +177,22 @@ export function RecipeSheet({
                   return (
                     <li
                       key={ing.ingredientId}
-                      className="flex items-center justify-between px-4 py-3 text-sm bg-white dark:bg-slate-900"
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm bg-white dark:bg-slate-900"
                     >
-                      <span className="text-slate-800 dark:text-slate-200">{cat.name}</span>
-                      <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white overflow-hidden shrink-0">
+                          <BaskitImage
+                            src={getIngredientImage(cat.id)}
+                            alt={cat.name}
+                            containerClassName="w-full h-full"
+                            fallbackBg={CATEGORY_FALLBACK_BG[cat.category]}
+                          />
+                        </div>
+                        <span className="text-slate-800 dark:text-slate-200 truncate font-medium">
+                          {cat.name}
+                        </span>
+                      </div>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
                         {formatQuantity(ing.qtyPerPerson * meal.peopleCount, cat.baseUnit)}
                       </span>
                     </li>

@@ -2,7 +2,16 @@ node_modules/
 build/
 dist/
 coverage/
+.playwright-cli/
 .DS_Store
 *.log
 .env*
 !.env.example
+# Exclude large temporary reference video and unused Android build caches from GitHub sync
+public/assets/aistudio/*.mp4
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore

@@ -11,11 +11,13 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { CUISINE_IMAGES } from '../data/media';
 import { STORES } from '../data/stores';
 import { formatINR } from '../domain/engine';
 import {
   APPLIANCE_LABELS,
   ApplianceId,
+  CUISINE_GROUPS,
   CUISINE_LABELS,
   CuisineId,
   DAYS_OF_WEEK,
@@ -28,6 +30,7 @@ import {
   StoreId,
   WizardDraft,
 } from '../domain/types';
+import { BaskitImage } from './BaskitImage';
 import { BaskitLoader } from './BaskitLoader';
 import { StoreBadge } from './StoreBadge';
 
@@ -41,6 +44,7 @@ const TOTAL_INPUT_STEPS = 9;
 export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
   const [step, setStep] = useState(1);
   const [storeQuery, setStoreQuery] = useState('');
+  const [cuisineQuery, setCuisineQuery] = useState('');
   const [buildPhase, setBuildPhase] = useState(0);
 
   const [draft, setDraft] = useState<WizardDraft>({
@@ -51,6 +55,7 @@ export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
     diet: DietType.Veg,
     exclusionsText: '',
     cuisine: CuisineId.All,
+    cuisines: [CuisineId.All],
     appliances: [ApplianceId.GasStove, ApplianceId.Microwave],
     prepTime: PrepTimeFilter.Medium,
     weeklyBudget: 2800,
@@ -117,6 +122,21 @@ export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
           ? prev.preferredStores.filter((s) => s !== id)
           : [...prev.preferredStores, id],
       };
+    });
+  };
+
+  const toggleCuisine = (id: CuisineId) => {
+    setDraft((prev) => {
+      if (id === CuisineId.All) {
+        return { ...prev, cuisine: CuisineId.All, cuisines: [CuisineId.All] };
+      }
+      const current = (prev.cuisines ?? [prev.cuisine]).filter((c) => c !== CuisineId.All);
+      const exists = current.includes(id);
+      const next = exists ? current.filter((c) => c !== id) : [...current, id];
+      if (next.length === 0) {
+        return { ...prev, cuisine: CuisineId.All, cuisines: [CuisineId.All] };
+      }
+      return { ...prev, cuisine: next[0], cuisines: next };
     });
   };
 
@@ -420,45 +440,99 @@ export function PlanWizard({ onCancel, onComplete }: PlanWizardProps) {
           </>
         )}
 
-        {step === 5 && (
-          <>
-            <div>
-              <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-slate-900 dark:text-slate-100">
-                What&rsquo;s your cuisine style?
-              </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                We&rsquo;ll lean toward recipes matching your preferred kitchen style.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                CuisineId.SouthIndian,
-                CuisineId.NorthIndian,
-                CuisineId.Maharashtrian,
-                CuisineId.Bengali,
-                CuisineId.Continental,
-                CuisineId.All,
-              ].map((c) => {
-                const active = draft.cuisine === c;
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setDraft({ ...draft, cuisine: c })}
-                    className={`flex items-center justify-between px-4 py-4 rounded-2xl border text-sm font-semibold transition-colors cursor-pointer text-left ${
-                      active
-                        ? 'bg-[#EFF6FF] dark:bg-blue-950/60 border-[#2563EB] text-[#2563EB] dark:text-blue-400'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <span>{CUISINE_LABELS[c]}</span>
-                    {active && <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} />}
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        )}
+        {step === 5 && (() => {
+          const selectedList = draft.cuisines && draft.cuisines.length > 0 ? draft.cuisines : [draft.cuisine];
+          const q = cuisineQuery.trim().toLowerCase();
+          const filteredGroups = CUISINE_GROUPS.map((group) => ({
+            ...group,
+            cuisines: group.cuisines.filter((c) => {
+              if (!q) return true;
+              return (
+                CUISINE_LABELS[c].toLowerCase().includes(q) ||
+                group.label.toLowerCase().includes(q)
+              );
+            }),
+          })).filter((g) => g.cuisines.length > 0);
+
+          const selectedSummary = selectedList.includes(CuisineId.All)
+            ? 'Mix of All selected'
+            : `${selectedList.length} ${selectedList.length === 1 ? 'cuisine' : 'cuisines'} selected`;
+
+          return (
+            <>
+              <div>
+                <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-slate-900 dark:text-slate-100">
+                  What&rsquo;s your cuisine style?
+                </h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                  Pick one, several cuisines, or Mix of All. <span className="font-medium text-[#2563EB] dark:text-blue-400">{selectedSummary}</span>
+                </p>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={cuisineQuery}
+                  onChange={(e) => setCuisineQuery(e.target.value)}
+                  placeholder="Search 25 cuisines (e.g. Italian, Korean, Punjabi)..."
+                  aria-label="Search cuisines"
+                  className="w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 pl-10 pr-4 py-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div className="max-h-[48dvh] overflow-y-auto pr-1 space-y-5">
+                {filteredGroups.length === 0 ? (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-8">
+                    No cuisines match &ldquo;{cuisineQuery}&rdquo;.
+                  </p>
+                ) : (
+                  filteredGroups.map((group) => (
+                    <div key={group.id} className="space-y-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400 px-1">
+                        {group.label}
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {group.cuisines.map((c) => {
+                          const active = selectedList.includes(c);
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => toggleCuisine(c)}
+                              className={`flex items-center justify-between gap-3 p-2.5 pr-3.5 rounded-2xl border text-sm font-semibold transition-colors cursor-pointer text-left ${
+                                active
+                                  ? 'bg-[#EFF6FF] dark:bg-blue-950/60 border-[#2563EB] text-[#2563EB] dark:text-blue-400'
+                                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="flex items-center gap-3 min-w-0">
+                                <BaskitImage
+                                  src={CUISINE_IMAGES[c]}
+                                  alt={CUISINE_LABELS[c]}
+                                  containerClassName="w-11 h-11 rounded-xl shrink-0 border border-slate-200/80 dark:border-slate-700/80"
+                                />
+                                <span className="leading-snug text-[13px]">{CUISINE_LABELS[c]}</span>
+                              </span>
+                              <span
+                                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                  active ? 'border-[#2563EB] bg-[#2563EB] text-white' : 'border-slate-300 dark:border-slate-600'
+                                }`}
+                              >
+                                {active && <Check className="w-3 h-3" strokeWidth={3} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          );
+        })()}
 
         {step === 6 && (
           <>

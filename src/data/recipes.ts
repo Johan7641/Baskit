@@ -1,4 +1,7 @@
 import { ApplianceId, CuisineId, DietType, MealSlot, Recipe } from '../domain/types';
+import { INDIAN_REGIONAL_RECIPES } from './recipesIndian';
+import { WESTERN_RECIPES } from './recipesWestern';
+import { ASIAN_LIFESTYLE_RECIPES } from './recipesAsianLifestyle';
 
 export const RECIPES: Recipe[] = [
   // ── BREAKFAST (Quick, Kettle, Microwave, Traditional) ─────────────────────
@@ -39,7 +42,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'masala_oats_kettle',
     name: 'Masala Oats (Kettle Ready)',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.HostelKettle,
     diet: DietType.Veg,
     slots: [MealSlot.Breakfast, MealSlot.Snacks],
     prepMinutes: 7,
@@ -82,7 +85,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'mug_dhokla_micro',
     name: 'Instant Mug Dhokla',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.Gujarati,
     diet: DietType.Jain,
     slots: [MealSlot.Breakfast, MealSlot.Snacks],
     prepMinutes: 8,
@@ -218,7 +221,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'banana_oats_kettle',
     name: 'Warm Banana Cinnamon Oats',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.HostelKettle,
     diet: DietType.Veg,
     slots: [MealSlot.Breakfast, MealSlot.Snacks],
     prepMinutes: 6,
@@ -311,7 +314,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'egg_bhurji_toast',
     name: 'Mumbai Egg Bhurji & Toast',
-    cuisine: CuisineId.Maharashtrian,
+    cuisine: CuisineId.HostelKettle,
     diet: DietType.EggVeg,
     slots: [MealSlot.Breakfast, MealSlot.Dinner],
     prepMinutes: 12,
@@ -375,7 +378,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'paneer_bhurji_roti',
     name: 'Paneer Bhurji & Phulka',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.Punjabi,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 18,
@@ -407,7 +410,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'jain_dal_khichdi',
     name: 'Jain Moong Dal Khichdi',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.Gujarati,
     diet: DietType.Jain,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 20,
@@ -443,7 +446,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'rajma_chawal',
     name: 'Punjabi Rajma Chawal',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.Punjabi,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 35,
@@ -509,7 +512,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'palak_paneer_rice',
     name: 'Palak Paneer & Steamed Rice',
-    cuisine: CuisineId.NorthIndian,
+    cuisine: CuisineId.Punjabi,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 25,
@@ -693,7 +696,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'indo_chinese_noodles',
     name: 'Veg Hakka Noodles & Stir-Fry',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.Chinese,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 18,
@@ -752,7 +755,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'tofu_spinach_bowl',
     name: 'Garlic Tofu & Palak Rice Bowl',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.HealthyBowls,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 16,
@@ -780,7 +783,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'kettle_dal_noodles',
     name: 'Quick Kettle Cup Noodles + Veg',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.HostelKettle,
     diet: DietType.Veg,
     slots: [MealSlot.Lunch, MealSlot.Dinner, MealSlot.Snacks],
     prepMinutes: 8,
@@ -844,7 +847,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'egg_fried_rice',
     name: 'Street-Style Egg Fried Rice',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.Chinese,
     diet: DietType.EggVeg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 15,
@@ -876,7 +879,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'lemon_chicken_rice',
     name: 'Lemon Herb Chicken & Rice',
-    cuisine: CuisineId.Continental,
+    cuisine: CuisineId.HealthyBowls,
     diet: DietType.NonVeg,
     slots: [MealSlot.Lunch, MealSlot.Dinner],
     prepMinutes: 25,
@@ -976,7 +979,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'kerala_chicken_roast',
     name: 'Malabar Chicken Roast & Roti',
-    cuisine: CuisineId.SouthIndian,
+    cuisine: CuisineId.CoastalKonkani,
     diet: DietType.NonVeg,
     slots: [MealSlot.Dinner],
     prepMinutes: 30,
@@ -1006,7 +1009,7 @@ export const RECIPES: Recipe[] = [
   {
     id: 'cucumber_peanut_chaat',
     name: 'Roasted Peanut & Cucumber Salad',
-    cuisine: CuisineId.Maharashtrian,
+    cuisine: CuisineId.HealthyBowls,
     diet: DietType.Jain,
     slots: [MealSlot.Snacks],
     prepMinutes: 6,
@@ -1030,6 +1033,9 @@ export const RECIPES: Recipe[] = [
       'Toss with roasted peanuts, chopped coriander, salt, and fresh lemon juice.',
     ],
   },
+  ...INDIAN_REGIONAL_RECIPES,
+  ...WESTERN_RECIPES,
+  ...ASIAN_LIFESTYLE_RECIPES,
 ];
 
 export const RECIPE_MAP: Record<string, Recipe> = RECIPES.reduce(

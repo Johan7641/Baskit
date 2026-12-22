@@ -1,0 +1,318 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Reusable Primitives ──────────────────────────────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPhoneSyntheticUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[0-9]{7,15}@phone\\.baskit\\.app$');
+    }
+
+    function isAuthorizedUser() {
+      return isVerified() || isPhoneSyntheticUser();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ── Entity Validation Helpers ────────────────────────────────────────────
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'phoneNumber',
+          'photoURL',
+          'authProvider',
+          'welcomeEmailSent',
+          'plans',
+          'pantryItems',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() <= 200
+        && data.email == request.auth.token.email
+        && (!('phoneNumber' in data) || data.phoneNumber == null || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('authProvider' in data) || data.authProvider in ['google', 'phone_password'])
+        && (!('welcomeEmailSent' in data) || data.welcomeEmailSent is bool)
+        && (!('plans' in data) || (data.plans is list && data.plans.size() <= 25))
+        && (!('pantryItems' in data) || (data.pantryItems is list && data.pantryItems.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plans',
+          'boughtIngredientIds',
+          'alreadyHaveIds',
+          'reminderStates',
+          'compareMode',
+          'dailyCalorieGoal',
+          'darkMode',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'plans',
+          'boughtIngredientIds',
+          'alreadyHaveIds',
+          'pantryOverrides',
+          'reminderStates',
+          'compareMode',
+          'dailyCalorieGoal',
+          'darkMode',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.plans is list
+        && data.plans.size() <= 25
+        && (data.plans.size() == 0 || data.plans[0] is map)
+        && data.boughtIngredientIds is list
+        && data.boughtIngredientIds.size() <= 200
+        && (data.boughtIngredientIds.size() == 0 || data.boughtIngredientIds[0] is string)
+        && data.alreadyHaveIds is list
+        && data.alreadyHaveIds.size() <= 200
+        && (data.alreadyHaveIds.size() == 0 || data.alreadyHaveIds[0] is string)
+        && (!('pantryOverrides' in data) || (data.pantryOverrides is map && data.pantryOverrides.size() <= 200))
+        && data.reminderStates is map
+        && data.reminderStates.size() <= 300
+        && data.compareMode in ['cheapest_split', 'single_store', 'preferred_only']
+        && data.dailyCalorieGoal is number
+        && data.dailyCalorieGoal >= 1000
+        && data.dailyCalorieGoal <= 5000
+        && data.darkMode is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPantryStockItem(data, userId, stockId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'id',
+          'ingredientId',
+          'ingredientName',
+          'category',
+          'quantityRemaining',
+          'unit',
+          'sourcePlanId',
+          'purchasedDate',
+          'estimatedShelfLifeDays',
+          'storageType',
+          'expiryDate',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'id',
+          'ingredientId',
+          'ingredientName',
+          'category',
+          'quantityRemaining',
+          'unit',
+          'sourcePlanId',
+          'sourcePlanName',
+          'purchasedDate',
+          'estimatedShelfLifeDays',
+          'storageType',
+          'expiryDate',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.id is string
+        && data.id == stockId
+        && data.ingredientId is string
+        && data.ingredientId.size() >= 1 && data.ingredientId.size() <= 120
+        && data.ingredientName is string
+        && data.ingredientName.size() >= 1 && data.ingredientName.size() <= 120
+        && data.category in ['Produce', 'Dairy', 'Meat & Fish', 'Grains & Pulses', 'Spices & Oils', 'Bakery', 'Frozen']
+        && data.quantityRemaining is number
+        && data.quantityRemaining >= 0
+        && data.quantityRemaining <= 100000
+        && data.unit in ['g', 'kg', 'ml', 'L', 'pcs']
+        && data.sourcePlanId is string
+        && data.sourcePlanId.size() <= 128
+        && (!('sourcePlanName' in data) || (data.sourcePlanName is string && data.sourcePlanName.size() <= 120))
+        && data.purchasedDate is string
+        && data.purchasedDate.size() <= 20
+        && data.estimatedShelfLifeDays is number
+        && data.estimatedShelfLifeDays >= 1
+        && data.estimatedShelfLifeDays <= 3650
+        && data.storageType in ['Pantry', 'Fridge', 'Freezer']
+        && data.expiryDate is string
+        && data.expiryDate.size() <= 20
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMailDoc(data) {
+      return data.keys().hasAll(['ownerId', 'to', 'message', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'to', 'message', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.to is string
+        && data.to == request.auth.token.email
+        && data.to.size() <= 200
+        && data.message is map
+        && data.message.keys().hasAll(['subject', 'html'])
+        && data.message.keys().hasOnly(['subject', 'text', 'html'])
+        && data.message.subject is string
+        && data.message.subject.size() <= 200
+        && data.message.html is string
+        && data.message.html.size() <= 40000
+        && (!('text' in data.message) || (data.message.text is string && data.message.text.size() <= 5000))
+        && data.createdAt == request.time;
+    }
+
+    // ── /mail/{mailId} (Create-only queue for Firebase Trigger Email) ────────
+    match /mail/{mailId} {
+      allow read, update, delete: if false;
+      allow create: if isVerified() && isValidMailDoc(incoming());
+    }
+
+    // ── /users/{userId} (Strict Owner-Only PII Isolation) ────────────────────
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isAuthorizedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthorizedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'phoneNumber',
+          'photoURL',
+          'authProvider',
+          'welcomeEmailSent',
+          'plans',
+          'pantryItems',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAuthorizedUser() && isValidId(userId) && isOwner(userId);
+
+      // ── /users/{userId}/workspaces/{workspaceId} (Master Gate) ─────────────
+      match /workspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(workspaceId)
+          && workspaceId == 'main'
+          && isOwner(userId)
+          && isValidWorkspace(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(workspaceId)
+          && workspaceId == 'main'
+          && isOwner(userId)
+          && isValidWorkspace(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'plans',
+            'boughtIngredientIds',
+            'alreadyHaveIds',
+            'pantryOverrides',
+            'reminderStates',
+            'compareMode',
+            'dailyCalorieGoal',
+            'darkMode',
+            'updatedAt'
+          ]);
+
+        allow delete: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(workspaceId)
+          && isOwner(userId);
+      }
+
+      // ── /users/{userId}/pantryStock/{stockId} (Leftover Inventory) ────────
+      match /pantryStock/{stockId} {
+        allow get: if isValidId(userId) && isValidId(stockId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(stockId)
+          && isOwner(userId)
+          && isValidPantryStockItem(incoming(), userId, stockId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(stockId)
+          && isOwner(userId)
+          && isValidPantryStockItem(incoming(), userId, stockId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAuthorizedUser()
+          && isValidId(userId)
+          && isValidId(stockId)
+          && isOwner(userId);
+      }
+    }
+  }
+}

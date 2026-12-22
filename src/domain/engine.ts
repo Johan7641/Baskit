@@ -1,6 +1,11 @@
+import { getMatchedProductMeta } from '../data/livePriceSync';
 import { INGREDIENT_MAP } from '../data/ingredients';
 import { RECIPE_MAP, RECIPES } from '../data/recipes';
 import { STORE_MAP, STORES } from '../data/stores';
+import {
+  computePantryMatch,
+  getCandidatePackQty,
+} from './pantryEngine';
 import {
   ApplianceId,
   ConsolidatedGroceryItem,
@@ -9,17 +14,21 @@ import {
   DayOfWeek,
   DietType,
   GroceryCategory,
+  LivePriceSnapshot,
   MealPlan,
   MealSlot,
   NutritionSummary,
+  PantryStockItem,
   PlannedMeal,
   PrepReminder,
   PrepTimeFilter,
   PriceCompareMode,
   Recipe,
+  StockStatus,
   StoreBasketTotal,
   StoreComparisonSummary,
   StoreId,
+  StoreQuoteSummary,
   WizardDraft,
 } from './types';
 
@@ -46,6 +55,41 @@ export function formatQuantity(qty: number, baseUnit: 'g' | 'ml' | 'pcs'): strin
   return `${rounded} ${rounded === 1 ? 'pc' : 'pcs'}`;
 }
 
+export function formatPricePerUnit(
+  pricePerPack: number,
+  packQty: number,
+  baseUnit: 'g' | 'ml' | 'pcs',
+): string {
+  if (packQty <= 0) return `${formatINR(pricePerPack)}/pack`;
+  if (baseUnit === 'g') {
+    const perKg = (pricePerPack / packQty) * 1000;
+    return `${formatINR(perKg)}/kg`;
+  }
+  if (baseUnit === 'ml') {
+    const perL = (pricePerPack / packQty) * 1000;
+    return `${formatINR(perL)}/L`;
+  }
+  const perPc = pricePerPack / packQty;
+  return `${formatINR(perPc)}/pc`;
+}
+
+export function formatFreshnessLabel(
+  isoTimestamp: string | null,
+  isEstimated: boolean,
+  nowMs: number = Date.now(),
+): string {
+  if (isEstimated || !isoTimestamp) return 'Estimated';
+  const parsed = Date.parse(isoTimestamp);
+  if (!Number.isFinite(parsed)) return 'Estimated';
+  const diffMin = Math.max(0, Math.floor((nowMs - parsed) / 60000));
+  if (diffMin < 1) return 'Updated just now';
+  if (diffMin < 60) return `Updated ${diffMin} min ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Updated ${diffHr} hr ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `Updated ${diffDay}d ago`;
+}
+
 export function getActivePlans(plans: MealPlan[]): MealPlan[] {
   return plans.filter((p) => p.isActive && !p.isArchived);
 }
@@ -63,30 +107,66 @@ export function getPreferredStorePool(activePlans: MealPlan[]): StoreId[] {
 export function getCheapestStoreForPrices(
   storePrices: Record<StoreId, number>,
   allowedStores?: StoreId[],
-): { storeId: StoreId; price: number } {
+  storeQuotes?: Record<StoreId, StoreQuoteSummary>,
+): { storeId: StoreId; price: number; fallbackFromStore?: StoreId } {
   const pool = allowedStores && allowedStores.length > 0 ? allowedStores : STORES.map((s) => s.id);
-  let bestStore = pool[0];
-  let bestPrice = storePrices[bestStore];
+  // First find the absolute cheapest store (even if out of stock) to report fallback cleanly
+  let rawBestStore = pool[0];
+  let rawBestPrice = storePrices[rawBestStore];
   for (const storeId of pool) {
+    const p = storePrices[storeId];
+    if (p < rawBestPrice) {
+      rawBestPrice = p;
+      rawBestStore = storeId;
+    }
+  }
+
+  if (!storeQuotes) {
+    return { storeId: rawBestStore, price: rawBestPrice };
+  }
+
+  const inStockPool = pool.filter(
+    (storeId) => storeQuotes[storeId]?.stockStatus !== StockStatus.OutOfStock,
+  );
+  if (inStockPool.length === 0) {
+    return { storeId: rawBestStore, price: rawBestPrice };
+  }
+
+  let bestStore = inStockPool[0];
+  let bestPrice = storePrices[bestStore];
+  for (const storeId of inStockPool) {
     const p = storePrices[storeId];
     if (p < bestPrice) {
       bestPrice = p;
       bestStore = storeId;
     }
   }
-  return { storeId: bestStore, price: bestPrice };
+
+  const fellBack =
+    storeQuotes[rawBestStore]?.stockStatus === StockStatus.OutOfStock && bestStore !== rawBestStore;
+
+  return {
+    storeId: bestStore,
+    price: bestPrice,
+    fallbackFromStore: fellBack ? rawBestStore : undefined,
+  };
 }
 
 export function consolidateGroceries(
   plans: MealPlan[],
   mode: PriceCompareMode = PriceCompareMode.CheapestSplit,
   overrideStores?: StoreId[],
+  liveSnapshot?: LivePriceSnapshot | null,
+  pantryStock: PantryStockItem[] = [],
+  pantryOverrides: Record<string, 'buy_fresh' | 'use_home'> = {},
+  nowISO?: string,
 ): ConsolidatedGroceryItem[] {
   const totals = new Map<
     string,
     {
       totalQty: number;
       usedInPlans: Set<string>;
+      usedInPlanIds: Set<string>;
       usedInMeals: Set<string>;
     }
   >();
@@ -100,10 +180,12 @@ export function consolidateGroceries(
         const entry = totals.get(ing.ingredientId) ?? {
           totalQty: 0,
           usedInPlans: new Set<string>(),
+          usedInPlanIds: new Set<string>(),
           usedInMeals: new Set<string>(),
         };
         entry.totalQty += ing.qtyPerPerson * meal.peopleCount;
         entry.usedInPlans.add(plan.name);
+        entry.usedInPlanIds.add(plan.id);
         entry.usedInMeals.add(recipe.name);
         totals.set(ing.ingredientId, entry);
       }
@@ -113,30 +195,132 @@ export function consolidateGroceries(
   const allStoreIds = STORES.map((s) => s.id);
   const preferredPool = overrideStores && overrideStores.length > 0 ? overrideStores : getPreferredStorePool(plans);
 
-  // Build provisional items with full store price map
+  // Build provisional items with exact purchasable pack prices & store availability
   const provisional: ConsolidatedGroceryItem[] = [];
   totals.forEach((entry, ingredientId) => {
     const cat = INGREDIENT_MAP[ingredientId];
     if (!cat) return;
-    const packsNeeded = Math.max(1, Math.ceil(entry.totalQty / cat.referencePackQty));
-    const storePrices = {} as Record<StoreId, number>;
+    const sku = getMatchedProductMeta(ingredientId);
+    const liveQuotesForItem = liveSnapshot?.quotes?.[ingredientId];
+
+    // First compute full baseline store quotes (without pantry deduction) so savings are exact
+    const fullStorePrices = {} as Record<StoreId, number>;
     for (const storeId of allStoreIds) {
-      storePrices[storeId] = cat.prices[storeId] * packsNeeded;
+      const q = liveQuotesForItem?.[storeId];
+      const basePackQty = q?.packQty && q.packQty > 0 ? q.packQty : sku.packQty;
+      const ratio = basePackQty / cat.referencePackQty;
+      const fallbackPackPrice = Math.max(5, Math.round(cat.prices[storeId] * ratio));
+      const basePricePerPack = q?.pricePerPack && q.pricePerPack > 0 ? q.pricePerPack : fallbackPackPrice;
+      const fullPacks = Math.max(1, Math.ceil(entry.totalQty / basePackQty));
+      fullStorePrices[storeId] = basePricePerPack * fullPacks;
     }
+
+    const bestFull = getCheapestStoreForPrices(
+      fullStorePrices,
+      mode === PriceCompareMode.PreferredOnly ? preferredPool : allStoreIds,
+    );
+
+    const pantryMatch = computePantryMatch({
+      ingredientId,
+      requiredQtyBase: entry.totalQty,
+      baseUnit: cat.baseUnit,
+      fullPriceWithoutPantry: bestFull.price,
+      pantryStock,
+      overrideMode: pantryOverrides[ingredientId],
+      nowISO,
+    });
+
+    const isBuyFreshOverride = pantryMatch?.overrideMode === 'buy_fresh';
+    const isUsingExpiringHome =
+      pantryMatch?.status === 'expiring_soon' && pantryMatch.overrideMode === 'use_home';
+    const appliesPantryDeduction =
+      pantryMatch &&
+      !isBuyFreshOverride &&
+      (pantryMatch.status === 'covered_fresh' ||
+        pantryMatch.status === 'partial_fresh' ||
+        isUsingExpiringHome);
+
+    const netQtyToBuy = appliesPantryDeduction ? pantryMatch.shortfallQtyBase : entry.totalQty;
+    const isFullyCoveredByPantry = Boolean(appliesPantryDeduction && netQtyToBuy <= 0);
+
+    const storePrices = {} as Record<StoreId, number>;
+    const storeQuotes = {} as Record<StoreId, StoreQuoteSummary>;
+
+    for (const storeId of allStoreIds) {
+      const q = liveQuotesForItem?.[storeId];
+      const basePackQty = q?.packQty && q.packQty > 0 ? q.packQty : sku.packQty;
+      const basePackLabel = q?.packSizeLabel ?? sku.packSizeLabel;
+      const matchedProductName = q?.matchedProductName ?? sku.name;
+      const baseRatio = basePackQty / cat.referencePackQty;
+      const fallbackBasePackPrice = Math.max(5, Math.round(cat.prices[storeId] * baseRatio));
+      const basePricePerPack =
+        q?.pricePerPack && q.pricePerPack > 0 ? q.pricePerPack : fallbackBasePackPrice;
+
+      // For shortfall orders, pick the smallest purchasable pack size when smaller pack fits
+      const chosen = isFullyCoveredByPantry
+        ? { packQty: basePackQty, packSizeLabel: basePackLabel, packsNeeded: 0 }
+        : appliesPantryDeduction && netQtyToBuy < entry.totalQty
+          ? getCandidatePackQty(netQtyToBuy, basePackQty, basePackLabel, cat.baseUnit)
+          : {
+              packQty: basePackQty,
+              packSizeLabel: basePackLabel,
+              packsNeeded: Math.max(1, Math.ceil(netQtyToBuy / basePackQty)),
+            };
+
+      const pricePerPack =
+        chosen.packQty === basePackQty
+          ? basePricePerPack
+          : Math.max(5, Math.round(basePricePerPack * (chosen.packQty / basePackQty)));
+
+      const totalPrice = isFullyCoveredByPantry ? 0 : pricePerPack * chosen.packsNeeded;
+      const stockStatus = q?.stockStatus ?? StockStatus.InStock;
+      const lastUpdatedAt = q?.lastUpdatedAt ?? liveSnapshot?.syncedAt ?? null;
+      const isEstimated = q ? q.isEstimated : true;
+
+      storePrices[storeId] = totalPrice;
+      storeQuotes[storeId] = {
+        matchedProductName,
+        packSizeLabel: chosen.packSizeLabel,
+        packQty: chosen.packQty,
+        packsNeeded: chosen.packsNeeded,
+        pricePerPack,
+        totalPrice,
+        pricePerUnitLabel: formatPricePerUnit(pricePerPack, chosen.packQty, cat.baseUnit),
+        stockStatus,
+        lastUpdatedAt,
+        isEstimated,
+      };
+    }
+
+    const defaultQuote = storeQuotes[StoreId.DMart];
     provisional.push({
       ingredientId,
       name: cat.name,
       category: cat.category,
       baseUnit: cat.baseUnit,
       totalQty: entry.totalQty,
+      netQtyToBuy,
       formattedQty: formatQuantity(entry.totalQty, cat.baseUnit),
-      packsNeeded,
-      referencePackLabel: `${packsNeeded} × ${cat.referencePackLabel}`,
+      packsNeeded: defaultQuote.packsNeeded,
+      referencePackLabel: isFullyCoveredByPantry
+        ? '0 packs (at home)'
+        : `${defaultQuote.packsNeeded} × ${defaultQuote.packSizeLabel}`,
+      matchedProductName: defaultQuote.matchedProductName,
+      packQty: defaultQuote.packQty,
+      pricePerPack: defaultQuote.pricePerPack,
+      pricePerUnitLabel: defaultQuote.pricePerUnitLabel,
+      stockStatus: defaultQuote.stockStatus,
+      lastUpdatedAt: defaultQuote.lastUpdatedAt,
+      isEstimated: defaultQuote.isEstimated,
       assignedStore: StoreId.DMart,
-      estimatedPrice: 0,
+      estimatedPrice: defaultQuote.totalPrice,
+      fullPriceWithoutPantry: bestFull.price,
       storePrices,
+      storeQuotes,
       usedInPlans: Array.from(entry.usedInPlans),
+      usedInPlanIds: Array.from(entry.usedInPlanIds),
       usedInMeals: Array.from(entry.usedInMeals),
+      pantryMatch,
     });
   });
 
@@ -154,17 +338,44 @@ export function consolidateGroceries(
   }
 
   for (const item of provisional) {
-    if (mode === PriceCompareMode.SingleStore) {
-      item.assignedStore = singleBestStoreId;
-      item.estimatedPrice = item.storePrices[singleBestStoreId];
-    } else if (mode === PriceCompareMode.PreferredOnly) {
-      const best = getCheapestStoreForPrices(item.storePrices, preferredPool);
-      item.assignedStore = best.storeId;
-      item.estimatedPrice = best.price;
-    } else {
-      const best = getCheapestStoreForPrices(item.storePrices, allStoreIds);
-      item.assignedStore = best.storeId;
-      item.estimatedPrice = best.price;
+    let assignedStore = singleBestStoreId;
+    let fallbackFromStore: StoreId | undefined;
+    if (mode === PriceCompareMode.PreferredOnly) {
+      const best = getCheapestStoreForPrices(item.storePrices, preferredPool, item.storeQuotes);
+      assignedStore = best.storeId;
+      fallbackFromStore = best.fallbackFromStore;
+    } else if (mode === PriceCompareMode.CheapestSplit) {
+      const best = getCheapestStoreForPrices(item.storePrices, allStoreIds, item.storeQuotes);
+      assignedStore = best.storeId;
+      fallbackFromStore = best.fallbackFromStore;
+    }
+    const q = item.storeQuotes[assignedStore];
+    const isCovered = item.netQtyToBuy <= 0;
+    item.assignedStore = assignedStore;
+    item.fallbackFromStore = fallbackFromStore;
+    item.estimatedPrice = q.totalPrice;
+    item.packsNeeded = q.packsNeeded;
+    item.packQty = q.packQty;
+    item.pricePerPack = q.pricePerPack;
+    item.pricePerUnitLabel = q.pricePerUnitLabel;
+    item.matchedProductName = q.matchedProductName;
+    item.referencePackLabel = isCovered
+      ? '0 packs (at home)'
+      : `${q.packsNeeded} × ${q.packSizeLabel}`;
+    item.stockStatus = q.stockStatus;
+    item.lastUpdatedAt = q.lastUpdatedAt;
+    item.isEstimated = q.isEstimated;
+
+    // Update exact savings based on real pack-size price delta vs full price
+    if (item.pantryMatch && item.pantryMatch.overrideMode !== 'buy_fresh') {
+      const realDelta = Math.max(0, item.fullPriceWithoutPantry - q.totalPrice);
+      const allowsSavings =
+        item.pantryMatch.status === 'covered_fresh' ||
+        item.pantryMatch.status === 'partial_fresh' ||
+        (item.pantryMatch.status === 'expiring_soon' && item.pantryMatch.overrideMode === 'use_home');
+      if (allowsSavings) {
+        item.pantryMatch.estimatedSavingsINR = realDelta;
+      }
     }
   }
 
@@ -188,7 +399,7 @@ export function computeStoreComparison(
   preferredStores: StoreId[],
   excludedIds: Set<string> = new Set(),
 ): StoreComparisonSummary {
-  const included = items.filter((i) => !excludedIds.has(i.ingredientId));
+  const included = items.filter((i) => !excludedIds.has(i.ingredientId) && i.netQtyToBuy > 0);
   const allStoreIds = STORES.map((s) => s.id);
 
   const allStoreTotals: StoreBasketTotal[] = allStoreIds
@@ -212,14 +423,14 @@ export function computeStoreComparison(
   const activeSplitMap = new Map<StoreId, { itemCount: number; subtotal: number }>();
 
   for (const item of included) {
-    const splitBest = getCheapestStoreForPrices(item.storePrices, allStoreIds);
+    const splitBest = getCheapestStoreForPrices(item.storePrices, allStoreIds, item.storeQuotes);
     cheapestSplitTotal += splitBest.price;
 
     const assigned =
       mode === PriceCompareMode.SingleStore
         ? { storeId: singleBestStore.storeId, price: item.storePrices[singleBestStore.storeId] }
         : mode === PriceCompareMode.PreferredOnly
-          ? getCheapestStoreForPrices(item.storePrices, preferredStores)
+          ? getCheapestStoreForPrices(item.storePrices, preferredStores, item.storeQuotes)
           : splitBest;
 
     const bucket = activeSplitMap.get(assigned.storeId) ?? { itemCount: 0, subtotal: 0 };
@@ -271,6 +482,7 @@ export function filterMatchingRecipes(params: {
   diet: DietType;
   exclusions: string[];
   cuisine: CuisineId;
+  cuisines?: CuisineId[];
   appliances: ApplianceId[];
   prepTime: PrepTimeFilter;
 }): Recipe[] {
@@ -278,10 +490,15 @@ export function filterMatchingRecipes(params: {
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 
+  const selectedCuisines =
+    params.cuisines && params.cuisines.length > 0 ? params.cuisines : [params.cuisine];
+  const allowAllCuisines =
+    selectedCuisines.length === 0 || selectedCuisines.includes(CuisineId.All);
+
   const strict = RECIPES.filter((r) => {
     if (!r.slots.includes(params.slot)) return false;
     if (!isDietCompatible(r.diet, params.diet)) return false;
-    if (params.cuisine !== CuisineId.All && r.cuisine !== params.cuisine) return false;
+    if (!allowAllCuisines && !selectedCuisines.includes(r.cuisine)) return false;
     if (params.appliances.length > 0 && !r.appliances.some((a) => params.appliances.includes(a))) {
       return false;
     }
@@ -299,6 +516,26 @@ export function filterMatchingRecipes(params: {
   });
 
   if (strict.length >= 2) return strict;
+
+  // Relax prep time first while keeping selected cuisines when possible
+  const sameCuisineRelaxed = RECIPES.filter((r) => {
+    if (!r.slots.includes(params.slot)) return false;
+    if (!isDietCompatible(r.diet, params.diet)) return false;
+    if (!allowAllCuisines && !selectedCuisines.includes(r.cuisine)) return false;
+    if (params.appliances.length > 0 && !r.appliances.some((a) => params.appliances.includes(a))) {
+      return false;
+    }
+    if (normalizedExclusions.length > 0) {
+      const hay = [
+        r.name.toLowerCase(),
+        ...r.allergenTags.map((t) => t.toLowerCase()),
+        ...r.ingredients.map((i) => INGREDIENT_MAP[i.ingredientId]?.name.toLowerCase() ?? ''),
+      ].join(' ');
+      if (normalizedExclusions.some((ex) => hay.includes(ex))) return false;
+    }
+    return true;
+  });
+  if (sameCuisineRelaxed.length >= 2) return sameCuisineRelaxed;
 
   // Relax cuisine & prep time strictly while preserving diet, exclusions, and appliances
   const medium = RECIPES.filter((r) => {
@@ -341,6 +578,11 @@ export function generatePlanFromDraft(draft: WizardDraft, existingId?: string): 
   const slots = draft.slots.length > 0 ? draft.slots : [MealSlot.Dinner];
   const days: DayOfWeek[] = draft.days.length > 0 ? draft.days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const appliances = draft.appliances.length > 0 ? draft.appliances : [ApplianceId.GasStove];
+  const selectedCuisines =
+    draft.cuisines && draft.cuisines.length > 0 ? draft.cuisines : [draft.cuisine];
+  const primaryCuisine = selectedCuisines.includes(CuisineId.All)
+    ? CuisineId.All
+    : (selectedCuisines[0] ?? CuisineId.All);
 
   const meals: PlannedMeal[] = [];
   const usedCounts = new Map<string, number>();
@@ -350,7 +592,8 @@ export function generatePlanFromDraft(draft: WizardDraft, existingId?: string): 
       slot,
       diet: draft.diet,
       exclusions,
-      cuisine: draft.cuisine,
+      cuisine: primaryCuisine,
+      cuisines: selectedCuisines,
       appliances,
       prepTime: draft.prepTime,
     });
@@ -403,7 +646,8 @@ export function generatePlanFromDraft(draft: WizardDraft, existingId?: string): 
     days,
     diet: draft.diet,
     exclusions,
-    cuisine: draft.cuisine,
+    cuisine: primaryCuisine,
+    cuisines: selectedCuisines,
     appliances,
     prepTime: draft.prepTime,
     weeklyBudget: draft.weeklyBudget,
@@ -568,13 +812,33 @@ export function formatWhatsAppGroceryList(
   byStore.forEach((storeItems, storeId) => {
     lines.push(`*${STORE_MAP[storeId].name}*`);
     for (const item of storeItems) {
-      lines.push(`☐ ${item.name} — ${item.formattedQty} (${formatINR(item.estimatedPrice)})`);
+      lines.push(`☐ ${item.matchedProductName} — ${item.referencePackLabel} (${formatINR(item.estimatedPrice)})`);
     }
     lines.push('');
   });
 
   if (alreadyHaveIds.size > 0) {
     lines.push(`_Skipped ${alreadyHaveIds.size} pantry items already at home._`);
+  }
+  return lines.join('\n').trim();
+}
+
+export function formatStoreGroceryList(
+  storeId: StoreId,
+  items: ConsolidatedGroceryItem[],
+  alreadyHaveIds: Set<string>,
+  boughtIds: Set<string>,
+): string {
+  const storeName = STORE_MAP[storeId].name;
+  const remaining = items.filter(
+    (i) => i.assignedStore === storeId && !alreadyHaveIds.has(i.ingredientId) && !boughtIds.has(i.ingredientId),
+  );
+  const subtotal = remaining.reduce((sum, item) => sum + item.estimatedPrice, 0);
+  const lines: string[] = [
+    `${storeName} Shopping List (${remaining.length} items · ~${formatINR(subtotal)})`,
+  ];
+  for (const item of remaining) {
+    lines.push(`- ${item.matchedProductName} (${item.referencePackLabel}) — ${formatINR(item.estimatedPrice)}`);
   }
   return lines.join('\n').trim();
 }
